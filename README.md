@@ -1,79 +1,105 @@
 # Premier Lab
 
-Valorant Premier takımları için **karar verdiren** analiz platformu. Feel-good dashboard değil: her metrik "bu sayı ne anlatıyor ve ne yapmam gerekiyor?" sorusuna cevap verir — cevabı olmayan metrik arayüze girmez.
+Premier takımınızın maçlarını inceler ve **bu hafta ne çalışmanız gerektiğini** söyler. Her önerinin yanında kanıtı ve antrenmanda uygulanacak adımlar yazar. Kendi bilgisayarınızda çalışır, veriniz sizde kalır.
 
-## Çalıştırma
+[English summary](#english)
 
-En kolayı: **`baslat.bat`** dosyasına çift tıklayın. Gerekirse bağımlılıkları kurar,
-derler, tarayıcıyı açar ve telefon erişimi için yerel IP'nizi gösterir (aynı Wi-Fi'daki
-oyuncular `http://<IPv4-adresiniz>:3000` ile raporlara bakabilir).
+![Özet sayfası: haftanın odağı](docs/ozet.png)
 
-Geliştirici yolu:
+## Ne yapar?
+
+- **Haftanın odağı.** Size en çok round kaybettiren üç konuyu seçer: pistol, takas, retake ya da bir oyuncunun çok sık ilk ölmesi gibi.
+- **Az veriyle konuşmaz.** 16 pistolün 7'sini kazanmak zayıflık değildir, şansla da olur. Bir bulgu ancak şansla açıklanması zorsa gösterilir.
+- **Rakip planı.** Rakibin maçlarından zayıf yanlarını çıkarır, playoff için hangi haritayı yasaklamanız gerektiğini söyler.
+- **Dizilim önerisi.** Oyuncuların oyun tarzını rollerle karşılaştırıp en uygun beşliyi kurar.
+- **VOD notları.** Maçtaki anları etiketlersiniz; bağlantı videoyu o saniyede açar.
+- **Otomatik maç alma.** Premier maçlarınız round round iner, kadro kendiliğinden oluşur. İsterseniz elle de girebilirsiniz.
+
+| Rakip planı | Maç ayrıntısı |
+| --- | --- |
+| ![Rakip sayfası](docs/rakip.png) | ![Maç sayfası](docs/mac.png) |
+
+## Kurulum
+
+[Node.js](https://nodejs.org) 22.12 ya da üstü gerekir.
+
+**Windows:** Depoyu indirin ve `baslat.bat` dosyasına çift tıklayın. İlk açılış birkaç dakika sürebilir; hazır olunca tarayıcı kendiliğinden açılır.
+
+**Diğer sistemler:**
 
 ```bash
+git clone https://github.com/cekYc/valorant-premier.git
+cd valorant-premier
 npm install
-npm run dev        # http://localhost:3000
+npm run build
+npm start
 ```
 
-İlk açılışta **"Demo verisiyle dene"** butonu, bilinçli zayıflıklar gömülü örnek veri yükler — teşhis motorunun ne ürettiğini görmek için en hızlı yol. Kendi takımınıza başlarken Takım sayfasındaki **"Temiz başlangıç"** ile silersiniz (otomatik yedeklenir).
+Ardından <http://localhost:3000> adresini açın. Önce göz atmak isterseniz **Örnek takımla dene** düğmesine basın; örnek takım kendi verinize dokunmaz.
 
-## Takımınla haftalık kullanım
+### Maçları otomatik almak
 
-1. **Bir kez**: Takım sayfasında kadroyu kur (isim + rol; roller analizde kullanılır).
-2. **Her maçtan sonra (~3-4 dk)**: Maç ekle → skor, round özeti (pistol/taraf/plant), maç sonu ekranından oyuncu satırları. Bilmediğini boş bırak. Yanlış girdiysen maç detayından **Düzenle**.
-3. **VOD'lu maçlarda**: maç detayına VOD linkini yapıştır, izlerken önemli anları etiketle (trade, retake, pistol...). Rapordaki bulgu ile aynı etiket = kanıt anları hazır.
-4. **Antrenman öncesi**: Rapor sayfası → "Öncelikli Aksiyonlar"daki ilk 1-2 maddeyi o haftanın odağı yap. 3-5 maçtan önce motor konuşmaz; ~8 maçta güven "yüksek"e çıkar.
-5. **Maç haftası**: rakip belliyse Scouting'e ekle, 3-4 maçını gir → veto önerisi + oyun planı.
-6. **Ayda bir**: Takım sayfası → "Yedeği indir" (veriler `data/db.json`'da; yıkıcı işlemler öncesi `data/backups/` altına otomatik yedek alınır).
+1. [HenrikDev panelinden](https://api.henrikdev.xyz/dashboard/) Discord hesabınızla ücretsiz bir API anahtarı alın.
+2. İlk ekranda anahtarı, takımınızın oyundaki Premier adını ve etiketini yazın.
+3. Sonraki maçlardan sonra **Maçları güncelle** düğmesine basmanız yeter.
 
-## MVP kapsamı (çalışır durumda)
+HenrikDev, verisi incelenen oyuncuların izin vermesini ister; buna rakipler de dahildir. [Kurallarına](https://github.com/Henrik-3/unofficial-valorant-api) uymayan anahtarlar kapatılabilir.
 
-- **Zayıflık teşhis motoru** (`lib/analysis/weaknesses.ts`): ~15 kural; her bulgu = kanıt (sayılarla) + somut antrenman aksiyonu + örneklem güveni (düşük/orta/yüksek). Örneklem < 6 round ise kural hiç konuşmaz — küçük veriden büyük laf çıkmaz.
-- **Takım metrikleri**: pistol/eco/force/full-buy WR, attack–defense split (harita bazlı), post-plant & retake dönüşümü, trade verimi, FK→round dönüşümü, pistol-sonrası bonus round, site dağılımı + **okunabilirlik skoru** (rakip sizi ne kadar kolay okur), form eğrisi.
-- **Oyuncu metrikleri**: ACS/ADR/HS%/KAST/FK-FD/takas edilebilirlik/clutch/multikill/ekonomi verimi + **Mekanik ↔ Oyun Bilgisi ayrımı** (yüksek HS% her zaman aim demek değildir; hangisi darboğazsa antrenman oraya). Rol bazlı beklentiler: duelist'in FD'si tolere edilir, sentinel'inki edilmez.
-- **Veri girişi**: manuel maç girişi — maç sonu ekranı + istenirse VOD'dan sayılan detaylar (takas edilen ölüm, 1vX). Boş bırakılan alan = "veri yok", asla 0 sayılmaz; analiz yalnızca elindeki veriyle konuşur.
-- **Rakip scouting** (`/scouting`): rakibin Premier takım adını yaz → **Otomatik çek** takımı bulur, maç geçmişini round detayıyla indirir, kadro+rollerini ajanlardan tahmin eder → "Böyle Yenersiniz" oyun planı + iki takımın harita metriklerini karşılaştıran **veto önerisi** (PICK/BAN/NÖTR, gerekçeli, güven seviyeli) hazır. Karşılaştığınız rakipler tek tıklık çip olarak önerilir; API'de olmayan rakipler için manuel giriş de var.
-- **Momentum kartı**: dashboard'da son yarı vs önceki yarı (round/attack/defense/pistol WR deltaları) — form yükselişte mi düşüşte mi.
-- **Dizilim önerisi** (`/roster`): oyuncu metriklerinden rol-uyum puanı (rol başına farklı ağırlıklar: duelist'te entry/mekanik, sentinel'de disiplin/clutch) + takım toplamını maksimize eden 5'li dizilim. Rol-uyum matrisi, mevcut dizilimle puan karşılaştırması, rol değişikliği rozetleri ve ajan havuzu uyarıları. Bireysel en iyi rol ile takım optimali ayrışabilir — motor bunu gerekçesiyle söyler.
-- **VOD tagging** (`/matches/[id]`): maç başına VOD linki + zaman damgalı, kategorili notlar (trade, retake, pistol...). Zaman damgaları YouTube/Twitch linkine `t=` olarak eklenir — nota tıkla, VOD'da o ana git. Etiketler bulgu kategorileriyle aynı dili konuşur: rapor "retake başarısız" diyorsa, VOD'daki retake anlarını filtreleyip arka arkaya izlersiniz. Round dökümü ve maç içi oyuncu istatistikleri de bu sayfada.
-- **Çoklu takım workspace** (`/team`): birden fazla kendi takımı (ana kadro + academy), tek tıkla geçiş (cookie tabanlı aktif takım) — tüm sayfalar aktif takımı gösterir. Auth'un yerel temeli; giriş/davet katmanı deploy kararıyla birlikte eklenir.
+Otomatik alma yalnızca bu sezonu görür. Eski sezonlar için Ayarlar sayfasında, o takımda oynamış birinin Riot ID'sini yazabilirsiniz.
 
-## Veri katmanı stratejisi
+### Takım arkadaşlarına açmak
 
-**Birincil yol: otomatik senkron (HenrikDev).** Tek seferlik kurulum — [docs.henrikdev.xyz](https://docs.henrikdev.xyz) üzerinden ücretsiz API anahtarı (~2 dk) + Takım sayfasına Premier takım adı#tag — sonrası tek tık: **"Otomatik çek"** Premier maç geçmişini bulur, yeni maçları round-round detayla (FK/FD, trade, KAST, clutch, ekonomi kill timeline'ından türetilir) içe aktarır, aynı maçı iki kez almaz. Kadro boşsa ilk maçtan otomatik kurulur (rolleri sonra siz atarsınız). Anahtar `data/settings.json`'da yalnızca bu bilgisayarda durur; yedek dışa aktarımına girmez.
+Uygulama normalde yalnızca kendi bilgisayarınızdan açılır. Aynı ağdaki telefon ve bilgisayarlardan da açılsın isterseniz `baslat-ag.bat` dosyasını çalıştırıp bir parola belirleyin. Diğer sistemlerde:
 
-**Fallback: manuel giriş.** Unofficial API bir gün kapanırsa ya da scrim/turnuva gibi API'de olmayan maçlar için: maç sonu ekranından form doldurmak maç başına ~3-4 dakika. Boş alan = "veri yok", asla 0 sayılmaz.
-
-Diğer kaynaklar: Riot resmi API production key istiyor (Premier kapsam dışı; GRID/VDP pro takımlara özel), tracker.gg scraping ToS ihlali — ikisi de kullanılmıyor. Kanonik model (`lib/types.ts`) kaynak-agnostik: kaynak ölürse UI ölmez, metrikler "veri yok" gösterir.
-
-## Mimari
-
-```
-lib/types.ts              kanonik veri modeli (kaynak-agnostik)
-lib/store.ts              JSON dosya deposu — repository arayüzü sabit,
-                          PostgreSQL'e geçişte yalnızca bu dosya değişir
-lib/analysis/metrics.ts   metrik motoru (coverage takipli)
-lib/analysis/weaknesses.ts teşhis kuralları + benchmark eşikleri
-lib/analysis/scouting.ts  rakip sömürü planı + veto (pick/ban) motoru
-lib/analysis/roster.ts    rol-uyum puanlama + dizilim optimizasyonu
-app/                      Next.js App Router (mobil uyumlu, koyu tema)
+```bash
+PREMIER_LAB_PASSWORD=parolaniz npm run start:lan
 ```
 
-Benchmark eşikleri `lib/analysis/weaknesses.ts` içindeki `BENCHMARKS` sabitinde — takım kendi lig seviyesine göre ayarlayabilir.
+Bağlanırken yazdırılan IP adresini kullanın. Bilgisayar adı ya da alan adıyla bağlanacaksanız onu `PREMIER_LAB_ALLOWED_HOSTS` ayarına ekleyin. Güvenmediğiniz bir ağda kullanmayın; ayrıntılar [SECURITY.md](SECURITY.md) dosyasında.
 
-## Manuel giriş akışı
+## Veriniz
 
-1. **Takım** sayfasında kadroyu tanımla (rol seçimi analizde kullanılır: duelist ile sentinel aynı kefeye konmaz).
-2. Maç bitince **Maç ekle**: skor + round özeti (pistol/eco/force/full, attack/defense, plant/retake, site dağılımı) + oyuncu satırları.
-3. Yalnızca bildiğini doldur; kalanı boş bırak. 3-5 maç sonra teşhis motoru konuşmaya başlar, ~8 maçta güven "yüksek"e çıkar.
+Takımlar ve maçlar `data/db.json` dosyasında durur. Maç ya da takım silmeden ve yedek geri yüklemeden önce `data/backups/` klasörüne otomatik yedek alınır. Ayarlar sayfasından yedeği indirebilir, başka bir bilgisayarda geri yükleyebilirsiniz. API anahtarı yedeğe yazılmaz.
 
-## Yol haritası
+Yeni sürüme geçerken `data` klasörünü koruyun. Eski sürümün verisi kendiliğinden dönüştürülür, dosyanın eski hâli de yedeklenir. İlk güncellemede, bu sezonun önceki sürümle indirilmiş maçları düzeltilmiş hesaplarla yenilenir.
 
-1. ~~Rakip scouting + veto önerisi~~ ✔ (`/scouting`)
-2. ~~Trend/momentum kartı~~ ✔ (dashboard)
-3. ~~Roster & rol öneri motoru~~ ✔ (`/roster`)
-4. ~~VOD tagging~~ ✔ (`/matches/[id]`)
-5. ~~Çoklu takım workspace~~ ✔ (`/team` — cookie tabanlı geçiş)
-6. **Auth + oyuncu davetleri**: deploy kararıyla birlikte (nereye host edileceği belli olunca giriş katmanı eklenir; workspace modeli hazır).
-7. **PostgreSQL + Drizzle**: deploy ile birlikte — `lib/store.ts` arayüzü sabit, yerelde JSON yeterli ve sıfır kurulum.
-8. **Division ilerleme tahmini**: bilinçli beklemede — Premier puan sistemi verisi olmadan tahmin astroloji olur; "karar verdirmeyen metrik girmez" ilkesine takılıyor.
+## Sayılar nereden geliyor?
+
+Ortalamalar, açık bir veri kümesinden ([valorant-random-matches-detailed](https://huggingface.co/datasets/slay048/valorant-random-matches-detailed), 4.800 dereceli maç, yaklaşık 100.000 round) ölçüldü ve 2023-26 profesyonel maçlarıyla karşılaştırıldı. Premier'a özel açık veri olmadığı için en yakın örnek budur. Değerler [`lib/analysis/benchmarks.ts`](lib/analysis/benchmarks.ts) dosyasında, açıklamaları uygulamanın Rehber sayfasındadır.
+
+Ortalamanın altındaki her oran zayıflık sayılmaz. Farkın şansla açıklanıp açıklanamayacağı hesaplanır; aynı anda onlarca oran denetlendiği için eşik de denetim sayısına göre sıkılaştırılır (Benjamini-Hochberg yöntemi). Az maçta yalnızca büyük sorunlar kanıtlanabilir. Sıralama, sorunun maç başına tahminen kaç round kaybettirdiğine göredir.
+
+## Geliştirme
+
+```bash
+npm run dev     # geliştirme sunucusu
+npm run check   # lint, tip denetimi, testler ve derleme
+```
+
+| Klasör | İçerik |
+| --- | --- |
+| `app/` | Sayfalar ve API uçları (Next.js App Router) |
+| `components/` | Arayüz parçaları |
+| `lib/analysis/` | Hesaplamalar: oranlar, bulgular, rakip planı, dizilim |
+| `lib/domain/` | Veri modeli, ajan ve harita listeleri |
+| `lib/henrikdev/` | API istemcisi ve maç çevirici |
+| `lib/server/` | Dosya deposu, doğrulama, senkron, erişim denetimi |
+| `tests/` | Birim testleri |
+
+Yeni bir ajan ya da harita çıktığında [`lib/domain/game.ts`](lib/domain/game.ts) dosyasını güncellemek yeterlidir.
+
+Ayarlar için [`.env.example`](.env.example) dosyasına bakın. Hata ve önerilerinizi Issues bölümünden iletebilirsiniz.
+
+## English
+
+Premier Lab is a self-hosted match analysis tool for Premier teams. It imports your matches, compares your team with measured averages, and tells you which three things cost you the most rounds, with evidence and practice steps. Findings appear only when chance is an unlikely explanation. It also builds opponent game plans, map ban order and lineup suggestions. The interface is in Turkish.
+
+Requires Node.js 22.12+. Run `npm install && npm run build && npm start`, then open <http://localhost:3000>. Automatic import needs a free [HenrikDev](https://api.henrikdev.xyz/dashboard/) API key.
+
+## Yasal
+
+Kod [MIT lisansı](LICENSE) ile paylaşılır. Maç verisi [HenrikDev'in resmi olmayan API'sinden](https://github.com/Henrik-3/unofficial-valorant-api) gelir; oyuncuların verisini incelemeden önce izinlerini alın.
+
+Premier Lab isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+
+Premier Lab was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.

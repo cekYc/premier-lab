@@ -1,58 +1,34 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
-import MatchForm from "@/components/match-form";
-import { getMatch, getTeam } from "@/lib/store";
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
+import { MatchForm } from "@/components/matches/match-form";
+import { PageHeader } from "@/components/ui/layout";
+import { listSeasons } from "@/lib/domain/seasons";
+import { localDay } from "@/lib/domain/time";
+import { readSettings } from "@/lib/server/settings";
+import { getMatch, getTeam, isEditable, listMatches } from "@/lib/server/store";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Maçı düzenle" };
 
-export default async function EditMatchPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const match = getMatch(id);
-  if (!match) notFound();
-  const team = getTeam(match.teamId);
-  if (!team) notFound();
-
-  if (match.rounds && match.rounds.length > 0) {
-    return (
-      <div className="mx-auto mt-16 max-w-md text-center">
-        <p className="text-muted">
-          Bu maç round detaylı — özet formuyla düzenlenemez (metrikler round
-          kayıtlarından hesaplanır).{" "}
-          <Link href={`/matches/${match.id}`} className="text-accent underline">
-            Maç detayına dön
-          </Link>
-        </p>
-      </div>
-    );
-  }
-
-  const isOpponent = team.kind === "opponent";
+export default async function EditMatchPage({ params }: PageProps<"/matches/[id]/edit">) {
+  const match = getMatch(decodeURIComponent((await params).id));
+  const team = match && getTeam(match.teamId);
+  if (!match || !team) notFound();
+  const doneHref = `/matches/${encodeURIComponent(match.id)}`;
+  if (!isEditable(match)) redirect(doneHref);
 
   return (
-    <div>
-      <Link href={`/matches/${match.id}`} className="text-sm text-muted hover:text-foreground">
-        ← Maç detayına dön
-      </Link>
-      <h1 className="mt-2 text-2xl font-bold">
-        Maçı düzenle: {match.map} vs {match.opponent}
-      </h1>
-      <p className="mt-1 text-sm text-muted">
-        Tüm alanlar mevcut değerlerle dolu — yalnızca düzeltmek istediğinizi değiştirin.
-        VOD linki ve notları korunur.
-      </p>
-      <div className="mt-5">
-        <MatchForm
-          players={team.players}
-          teamId={isOpponent ? team.id : undefined}
-          matchId={match.id}
-          initial={match}
-          redirectTo={`/matches/${match.id}`}
-        />
-      </div>
-    </div>
+    <>
+      <PageHeader back={{ href: doneHref, label: `${match.map}, ${match.opponent}` }} title="Maçı düzenle" />
+      <MatchForm
+        key={match.id}
+        teamId={team.id}
+        players={team.players}
+        today={localDay(match.date)}
+        mapPool={readSettings().mapPool}
+        seasons={listSeasons(listMatches(team.id))}
+        match={match}
+        doneHref={doneHref}
+      />
+    </>
   );
 }

@@ -1,202 +1,225 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { MiniBar, PlayerRadar } from "@/components/charts";
-import FindingCard from "@/components/finding-card";
-import SeasonFilter from "@/components/season-filter";
-import { Card, Section, StatBox } from "@/components/ui";
-import {
-  computePlayerMetrics,
-  num,
-  pct,
-  ROLE_EXPECTATIONS,
-} from "@/lib/analysis/metrics";
-import { diagnosePlayers } from "@/lib/analysis/weaknesses";
-import { activeTeam } from "@/lib/active-team";
-import { filterBySeason, listSeasons } from "@/lib/seasons";
-import { listMatches } from "@/lib/store";
+import { FindingList } from "@/components/analysis/finding";
+import { SeasonFilter } from "@/components/analysis/season-filter";
+import { Meter } from "@/components/charts/meter";
+import { Result } from "@/components/matches/result";
+import { EmptyState, PageHeader, Panel, Section, TableFrame, tableClass as t } from "@/components/ui/layout";
+import { Term } from "@/components/ui/tip";
+import { PLAYER_TYPICAL, ROLE_TYPICAL } from "@/lib/analysis/benchmarks";
+import { diagnose } from "@/lib/analysis/findings";
+import { DASH, num, pct, points } from "@/lib/analysis/format";
+import { computePlayerMetrics } from "@/lib/analysis/player-metrics";
+import { computeTeamMetrics } from "@/lib/analysis/team-metrics";
+import { ROLE_LABEL } from "@/lib/domain/labels";
+import { filterBySeason, listSeasons } from "@/lib/domain/seasons";
+import { formatShortDate } from "@/lib/domain/time";
+import type { Team } from "@/lib/domain/types";
+import { listMatches, listOwnTeams } from "@/lib/server/store";
 
-export const dynamic = "force-dynamic";
+/** Bu kadar maçtan önce bulgu çıkmaması olağandır. */
+const ENOUGH_MATCHES = 8;
 
-export default async function PlayerPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<{ season?: string }>;
-}) {
+/** Oyuncu, etkin olmayan takımınızda da olabilir; bağlantı yine açılmalı. */
+const findTeam = (playerId: string): Team | undefined =>
+  listOwnTeams().find((team) => team.players.some((p) => p.id === playerId));
+
+export async function generateMetadata({ params }: PageProps<"/players/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  return { title: findTeam(id)?.players.find((p) => p.id === id)?.name ?? "Oyuncu" };
+}
+
+export default async function PlayerPage({ params, searchParams }: PageProps<"/players/[id]">) {
   const { id } = await params;
   const { season } = await searchParams;
-  const team = await activeTeam();
+  const team = findTeam(id);
   if (!team) notFound();
-  const player = team.players.find((p) => p.id === id);
-  if (!player) notFound();
 
-  const allMatches = listMatches(team.id);
-  const seasons = listSeasons(allMatches);
-  const matches = filterBySeason(allMatches, season);
-  const pms = computePlayerMetrics(team, matches);
-  const pm = pms.find((x) => x.player.id === id)!;
-  const findings = diagnosePlayers(pms).filter((f) => f.playerId === id);
-  const exp = ROLE_EXPECTATIONS[player.role];
+  const selected = typeof season === "string" ? season : undefined;
+  const all = listMatches(team.id);
+  const matches = filterBySeason(all, selected);
+  const squad = computePlayerMetrics(team, matches);
+  const metrics = squad.find((p) => p.player.id === id)!;
+  const { player } = metrics;
+  // Bütün takımla birlikte denetlenir: Özet'teki bulgularla aynı sonuç çıkar
+  const findings = diagnose(computeTeamMetrics(matches), squad).filter((f) => f.playerId === id);
+  const typical = ROLE_TYPICAL[player.role];
+  const history = matches.flatMap((m) => {
+    const stats = m.playerStats.find((s) => s.playerId === id);
+    return stats ? [{ match: m, stats }] : [];
+  });
 
-  const playerRows = matches
-    .map((m) => ({ m, ps: m.playerStats.find((p) => p.playerId === id) }))
-    .filter((r) => r.ps);
+  const facts: { label: string; help: string; value: string; note?: string }[] = [
+    { label: "ACS", help: "Average Combat Score: hasar, kill ve asistin toplam puanı.", value: num(metrics.acs.value) },
+    { label: "K/D", help: "Kill bölü ölüm.", value: num(metrics.kd, 2), note: `${metrics.kills} / ${metrics.deaths}` },
+    { label: "ADR", help: "Round başına verilen ortalama hasar.", value: num(metrics.adr.value) },
+    { label: "HS", help: "İsabetli atışların kaçı kafaya.", value: points(metrics.hsPct.value) },
+    {
+      label: "KAST",
+      help: "Kill, asist, hayatta kalma ya da takastan en az birinin olduğu roundlar.",
+      value: points(metrics.kast.value),
+      note: `ortalama %${PLAYER_TYPICAL.kast}`,
+    },
+    {
+      label: "İlk kill",
+      help: "Kaç roundda ilk kill'i aldı.",
+      value: pct(metrics.firstKill.value),
+      note: `${ROLE_LABEL[player.role]} ortalaması ${pct(typical.firstKill)}`,
+    },
+    {
+      label: "İlk ölüm",
+      help: "Kaç roundda ilk ölen oldu.",
+      value: pct(metrics.firstDeath.value),
+      note: `${ROLE_LABEL[player.role]} ortalaması ${pct(typical.firstDeath)}`,
+    },
+    {
+      label: "Takas edilen ölüm",
+      help: "Ölümlerinin kaçında katil 5 saniye içinde öldürüldü.",
+      value: pct(metrics.tradedDeath.value),
+      note: `ortalama ${pct(PLAYER_TYPICAL.traded)}`,
+    },
+    {
+      label: "Clutch",
+      help: "Tek kaldığı roundlarda kazandığı. Beklenen, aynı 1vX durumlarında ortalama bir oyuncunun kazanacağı sayıdır.",
+      value: metrics.clutch.den > 0 ? `${metrics.clutch.num}/${metrics.clutch.den}` : DASH,
+      note: metrics.clutchExpected === null ? undefined : `beklenen ${num(metrics.clutchExpected, 1)}`,
+    },
+    {
+      label: "Çoklu kill",
+      help: "Maç başına 3 ve üzeri kill aldığı round sayısı.",
+      value: num(metrics.multikillsPerMatch.value, 1),
+      note: "maç başına",
+    },
+  ];
 
   return (
-    <div>
-      <Link href="/" className="text-sm text-muted hover:text-foreground">
-        ← Rapora dön
-      </Link>
-      <div className="mt-2 flex flex-wrap items-baseline gap-3">
-        <h1 className="text-2xl font-bold">{player.name}</h1>
-        {player.tag && <span className="font-mono text-sm text-muted">#{player.tag}</span>}
-        <span className="rounded bg-card px-2 py-0.5 text-xs text-muted">{exp.label}</span>
-        {player.agentPool.length > 0 && (
-          <span className="text-xs text-muted">{player.agentPool.join(" · ")}</span>
-        )}
-      </div>
+    <>
+      <PageHeader
+        back={{ href: "/players", label: "Oyuncular" }}
+        title={player.name}
+        description={[
+          player.tag && `#${player.tag}`,
+          ROLE_LABEL[player.role],
+          player.agentPool.length > 0 && player.agentPool.join(", "),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <SeasonFilter seasons={listSeasons(all)} current={selected} path={`/players/${id}`} />
+      </PageHeader>
 
-      {seasons.length > 0 && (
-        <div className="mt-4">
-          <SeasonFilter seasons={seasons} current={season} basePath={`/players/${id}`} />
-        </div>
-      )}
-
-      {pm.games === 0 ? (
-        <p className="mt-8 text-muted">Bu oyuncu için henüz maç verisi yok.</p>
+      {metrics.matches === 0 ? (
+        <EmptyState title="Bu oyuncunun istatistiği yok">
+          <p>Maçlara oyuncu istatistikleri eklendiğinde bu sayfa dolar.</p>
+        </EmptyState>
       ) : (
         <>
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <StatBox label="Maç" value={String(pm.games)} sub={`${pm.roundsPlayed} round`} />
-            <StatBox label="ACS" value={num(pm.acs.value, 0)} />
-            <StatBox label="K/D" value={num(pm.kd, 2)} sub={`${pm.kills}/${pm.deaths}/${pm.assists}`} />
-            <StatBox label="ADR" value={num(pm.adr.value, 0)} />
-            <StatBox label="HS%" value={`${num(pm.hsPct.value, 0)}%`} />
-            <StatBox label="KAST" value={`${num(pm.kast.value, 0)}%`} />
-          </div>
-
-          <div className="mt-3 grid gap-3 lg:grid-cols-2">
-            <Card title="Profil radarı (0-100, lig geneli ölçek)">
-              {pm.radar ? (
-                <PlayerRadar data={pm.radar} />
-              ) : (
-                <p className="py-10 text-center text-sm text-muted">Radar için veri yetersiz.</p>
-              )}
-            </Card>
-            <Card title="Mekanik ↔ Oyun bilgisi ayrımı">
-              <p className="text-sm leading-relaxed text-muted">
-                Yüksek HS% bazen aim değil, crosshair yerleşimi (bilgi) demektir. Bu iki
-                skor darboğazın hangisi olduğunu söyler: hangisi düşükse antrenman oraya.
-              </p>
-              <div className="mt-4 space-y-3">
-                <div>
-                  <div className="mb-1 flex justify-between text-xs">
-                    <span>Mekanik (HS%, ADR, multikill)</span>
-                    <span className="font-mono">{num(pm.mechanics, 0)}</span>
+          <div className="grid gap-4 lg:grid-cols-[2fr_3fr]">
+            <Panel>
+              <h2 className="text-lg">Profil</h2>
+              <p className="mb-4 text-sm text-ink-2">50, rolünün ortalamasıdır.</p>
+              <dl className="space-y-4">
+                {metrics.profile.map((a) => (
+                  <div key={a.key}>
+                    <dt className="mb-1 text-[0.9375rem]">
+                      <Term help={a.help}>
+                        {a.label}
+                      </Term>
+                    </dt>
+                    <dd>
+                      <Meter value={a.value} label={a.label} />
+                    </dd>
                   </div>
-                  <MiniBar value={pm.mechanics} />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between text-xs">
-                    <span>Oyun bilgisi (KAST, FD kaçınma, takas edilebilirlik)</span>
-                    <span className="font-mono">{num(pm.gameSense, 0)}</span>
-                  </div>
-                  <MiniBar value={pm.gameSense} />
-                </div>
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
-                <div className="rounded bg-surface p-2">
-                  <div className="text-[11px] text-muted">FK / round</div>
-                  <div className="font-mono">{num(pm.fkPerRound.value, 3)}</div>
-                </div>
-                <div className="rounded bg-surface p-2">
-                  <div className="text-[11px] text-muted">
-                    FD / round <span className="text-warn">(rol eşiği ≤{exp.fdPerRoundMax})</span>
-                  </div>
-                  <div className={`font-mono ${pm.fdPerRound.value !== null && pm.fdPerRound.value > exp.fdPerRoundMax ? "text-accent" : ""}`}>
-                    {num(pm.fdPerRound.value, 3)}
-                  </div>
-                </div>
-                <div className="rounded bg-surface p-2">
-                  <div className="text-[11px] text-muted">Ölümlerin takas edilme oranı</div>
-                  <div className="font-mono">{pct(pm.tradedDeathPct.value)}</div>
-                </div>
-                <div className="rounded bg-surface p-2">
-                  <div className="text-[11px] text-muted">Clutch (1vX)</div>
-                  <div className="font-mono">
-                    {pm.clutch.attempts > 0
-                      ? `${pm.clutch.wins}/${pm.clutch.attempts} (${pct(pm.clutch.wins / pm.clutch.attempts)})`
-                      : "—"}
-                  </div>
-                </div>
-                <div className="rounded bg-surface p-2">
-                  <div className="text-[11px] text-muted">Multikill / maç (3K+)</div>
-                  <div className="font-mono">{num(pm.multikillsPerMatch.value, 2)}</div>
-                </div>
-                <div className="rounded bg-surface p-2">
-                  <div className="text-[11px] text-muted">Hasar / 1000 kredi</div>
-                  <div className="font-mono">{num(pm.econEfficiency.value, 0)}</div>
-                </div>
-              </div>
-            </Card>
-          </div>
-
-          {findings.length > 0 && (
-            <Section title="Bu oyuncu için bulgular">
-              <div className="grid gap-3 lg:grid-cols-2">
-                {findings.map((f) => (
-                  <FindingCard key={f.id} f={f} />
                 ))}
-              </div>
-            </Section>
-          )}
+              </dl>
+              {metrics.imbalance && (
+                <p className="mt-5 border-t border-line pt-4 text-[0.9375rem] text-ink-2">
+                  {metrics.imbalance === "aim"
+                    ? "Kararları nişanından belirgin iyi. Düzenli nişan antrenmanı en hızlı kazancı getirebilir."
+                    : "Nişanı kararlarından belirgin iyi. Nişan çalışmak yerine kendi ölümlerini izlemek daha çok şey katabilir."}
+                </p>
+              )}
+            </Panel>
+            <Panel>
+              <h2 className="mb-4 text-lg">
+                {metrics.matches} maç, {metrics.rounds} round
+              </h2>
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-3">
+                {facts.map((f) => (
+                  <div key={f.label}>
+                    <dt className="text-sm text-ink-2">
+                      <Term help={f.help}>
+                        {f.label}
+                      </Term>
+                    </dt>
+                    <dd className="text-2xl font-bold wide">{f.value}</dd>
+                    {f.note && <dd className="text-sm text-ink-3">{f.note}</dd>}
+                  </div>
+                ))}
+              </dl>
+            </Panel>
+          </div>
 
-          <Section title="Maç geçmişi">
-            <div className="overflow-x-auto rounded-lg border border-line">
-              <table className="w-full min-w-[640px] text-sm">
-                <thead className="bg-surface text-left text-xs uppercase tracking-wider text-muted">
+          <Section title="Üzerinde çalışılacaklar">
+            {findings.length > 0 ? (
+              <FindingList findings={findings} />
+            ) : (
+              <p className="text-ink-2">
+                {metrics.matches < ENOUGH_MATCHES
+                  ? `${metrics.matches} maç, şans ile gerçek bir sorunu ayırmaya yetmiyor.`
+                  : "Ortalamadan geride olduğu kanıtlanmış bir alan yok."}
+              </p>
+            )}
+          </Section>
+
+          <Section title="Maçları">
+            <TableFrame label={`${player.name}, maçlar`}>
+              <table className={t.table}>
+                <thead className={t.head}>
                   <tr>
-                    <th className="px-3 py-2">Tarih</th>
-                    <th className="px-3 py-2">Harita</th>
-                    <th className="px-3 py-2">Rakip</th>
-                    <th className="px-3 py-2">Ajan</th>
-                    <th className="px-3 py-2">K/D/A</th>
-                    <th className="px-3 py-2">ACS</th>
-                    <th className="px-3 py-2">ADR</th>
-                    <th className="px-3 py-2">FK:FD</th>
+                    <th className={t.corner}>Maç</th>
+                    <th className={t.th}>Skor</th>
+                    <th className={t.th}>Ajan</th>
+                    <th className={t.th}>K / D / A</th>
+                    <th className={t.th}>ACS</th>
+                    <th className={t.th}>ADR</th>
+                    <th className={t.th}>KAST</th>
+                    <th className={t.th}>İlk kill / ölüm</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-line">
-                  {playerRows.map(({ m, ps }) => (
-                    <tr key={m.id} className="bg-card">
-                      <td className="px-3 py-2 text-xs text-muted">
-                        {new Date(m.date).toLocaleDateString("tr-TR")}
-                      </td>
-                      <td className="px-3 py-2">
-                        {m.map}{" "}
-                        <span className={`font-mono text-xs ${m.result === "win" ? "text-ok" : "text-accent"}`}>
-                          {m.roundsWon}-{m.roundsLost}
+                <tbody>
+                  {history.map(({ match: m, stats: s }) => (
+                    <tr key={m.id} className={t.row}>
+                      <th scope="row" className={t.rowHead}>
+                        <Link href={`/matches/${encodeURIComponent(m.id)}`} className="font-semibold underline-offset-4 hover:underline">
+                          {m.map}
+                        </Link>
+                        <span className="block text-sm font-normal text-ink-2">
+                          {m.opponent}, {formatShortDate(m.date)}
                         </span>
+                      </th>
+                      <td className={t.td}>
+                        <Result match={m} />
                       </td>
-                      <td className="px-3 py-2 text-muted">{m.opponent}</td>
-                      <td className="px-3 py-2 text-muted">{ps!.agent ?? "—"}</td>
-                      <td className="px-3 py-2 font-mono">
-                        {ps!.kills}/{ps!.deaths}/{ps!.assists}
+                      <td className={`${t.td} text-ink-2`}>{s.agent ?? DASH}</td>
+                      <td className={t.td}>
+                        {s.kills} / {s.deaths} / {s.assists}
                       </td>
-                      <td className="px-3 py-2 font-mono">{ps!.acs ?? "—"}</td>
-                      <td className="px-3 py-2 font-mono">{ps!.adr ?? "—"}</td>
-                      <td className="px-3 py-2 font-mono">
-                        {ps!.firstKills !== undefined ? `${ps!.firstKills}:${ps!.firstDeaths ?? 0}` : "—"}
+                      <td className={t.td}>{num(s.acs ?? null)}</td>
+                      <td className={t.td}>{num(s.adr ?? null)}</td>
+                      <td className={t.td}>{points(s.kastPct ?? null)}</td>
+                      <td className={t.td}>
+                        {s.firstKills ?? DASH} / {s.firstDeaths ?? DASH}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableFrame>
           </Section>
         </>
       )}
-    </div>
+    </>
   );
 }

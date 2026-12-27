@@ -1,0 +1,10 @@
+name: Öneri
+description: Yeni özellik ya da iyileştirme
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: Hangi soruya cevap vermeli?
+      description: Uygulamadaki her sayı takımın bir kararına yardım etmeli. Önerinizin hangi karara yardım edeceğini yazın.
+    validations:
+      required: true

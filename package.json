@@ -1,27 +1,44 @@
 {
-  "name": "premier",
-  "version": "0.1.0",
+  "name": "premier-lab",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "dev": "node node_modules/next/dist/bin/next dev -H 127.0.0.1",
+    "build": "node node_modules/next/dist/bin/next build",
+    "start": "node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000",
+    "start:lan": "node scripts/baslat.mjs --ag",
+    "lint": "eslint --max-warnings 0",
+    "typecheck": "node node_modules/next/dist/bin/next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "next": "16.2.10",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "recharts": "^3.9.1"
+    "@fontsource-variable/archivo": "^6.0.1",
+    "lucide-react": "^1.96.0",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^24.19.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "^16.5.3",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "description": "Premier takımları için yerel çalışan maç analizi: zayıflık teşhisi, rakip planı ve dizilim önerisi.",
+  "license": "MIT",
+  "author": "Eray Çiçek",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cekYc/valorant-premier.git"
   }
 }

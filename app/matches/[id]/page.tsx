@@ -1,159 +1,160 @@
+import { Pencil } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import VodPanel from "@/components/vod-panel";
-import { Section } from "@/components/ui";
-import { getMatch, getTeam } from "@/lib/store";
+import { DeleteMatchButton } from "@/components/matches/match-actions";
+import { Result } from "@/components/matches/result";
+import { RoundStrip } from "@/components/matches/round-strip";
+import { VodPanel } from "@/components/matches/vod-panel";
+import { ButtonLink } from "@/components/ui/button";
+import { PageHeader, Panel, Section, TableFrame, tableClass as t } from "@/components/ui/layout";
+import { Term } from "@/components/ui/tip";
+import { DASH, num, points } from "@/lib/analysis/format";
+import { MATCH_TYPE_LABEL } from "@/lib/domain/labels";
+import { playerName } from "@/lib/domain/players";
+import { formatDate } from "@/lib/domain/time";
+import { getMatch, getTeam, isEditable } from "@/lib/server/store";
 
-export const dynamic = "force-dynamic";
+export async function generateMetadata({ params }: PageProps<"/matches/[id]">): Promise<Metadata> {
+  const match = getMatch(decodeURIComponent((await params).id));
+  return { title: match ? `${match.map}, ${match.opponent}` : "Maç" };
+}
 
-const BUY_TR: Record<string, string> = {
-  pistol: "Pistol",
-  eco: "Eco",
-  force: "Force",
-  full: "Full",
-};
-
-export default async function MatchDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const match = getMatch(id);
+export default async function MatchPage({ params }: PageProps<"/matches/[id]">) {
+  const match = getMatch(decodeURIComponent((await params).id));
   if (!match) notFound();
   const team = getTeam(match.teamId);
-  const isOpponent = team?.kind === "opponent";
-  const backHref = isOpponent ? `/scouting/${team!.id}` : "/matches";
-
-  const playerName = (pid: string) =>
-    team?.players.find((p) => p.id === pid)?.name ??
-    (pid.startsWith("guest:") ? pid.slice(6) : pid);
+  if (!team) notFound();
+  const opponent = team.kind === "opponent";
+  const nameOf = (id: string) => playerName(team, id);
+  const back = opponent
+    ? { href: `/opponents/${team.id}`, label: team.name }
+    : { href: "/matches", label: "Maçlar" };
 
   return (
-    <div>
-      <Link href={backHref} className="text-sm text-muted hover:text-foreground">
-        ← {isOpponent ? `${team!.name} raporuna dön` : "Maçlara dön"}
-      </Link>
-      <div className="mt-2 flex flex-wrap items-baseline gap-3">
-        <h1 className="text-2xl font-bold">
-          {match.map}{" "}
-          <span className={`font-mono ${match.result === "win" ? "text-ok" : match.result === "loss" ? "text-accent" : "text-warn"}`}>
-            {match.roundsWon}-{match.roundsLost}
-          </span>
-        </h1>
-        <span className="text-muted">vs {match.opponent}</span>
-        <span className="text-xs text-muted">
-          {new Date(match.date).toLocaleDateString("tr-TR")} · {match.matchType}
-          {isOpponent && " · rakip maçı (skor onların gözünden)"}
-        </span>
-        {(!match.rounds || match.rounds.length === 0) && (
-          <Link
-            href={`/matches/${match.id}/edit`}
-            className="ml-auto rounded-md border border-line bg-card px-3 py-1.5 text-sm font-semibold hover:border-accent"
-          >
-            Düzenle
-          </Link>
-        )}
-      </div>
+    <>
+      <PageHeader
+        back={back}
+        title={match.map}
+        description={
+          <>
+            {opponent ? `${team.name} - ${match.opponent}` : match.opponent}, {formatDate(match.date)},{" "}
+            {MATCH_TYPE_LABEL[match.matchType]}
+            {opponent && ". Skor ve rakamlar rakibin gözünden."}
+          </>
+        }
+        actions={
+          <>
+            {isEditable(match) && (
+              <ButtonLink href={`/matches/${encodeURIComponent(match.id)}/edit`}>
+                <Pencil aria-hidden className="size-4" />
+                Düzenle
+              </ButtonLink>
+            )}
+            <DeleteMatchButton
+              id={match.id}
+              name={`${match.map}, ${match.opponent}`}
+              downloaded={match.source === "henrikdev"}
+              redirectTo={back.href}
+            />
+          </>
+        }
+      >
+        <div className="mt-4">
+          <Result match={match} large />
+        </div>
+      </PageHeader>
 
-      {/* VOD inceleme */}
-      <div className="mt-5">
-        <VodPanel matchId={match.id} vodUrl={match.vodUrl} notes={match.vodNotes ?? []} />
-      </div>
-
-      {/* Round dökümü */}
       {match.rounds && match.rounds.length > 0 && (
-        <Section title="Round dökümü">
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full min-w-[680px] text-sm">
-              <thead className="bg-surface text-left text-xs uppercase tracking-wider text-muted">
+        <Panel>
+          <RoundStrip rounds={match.rounds} nameOf={nameOf} />
+          <p className="mt-4 text-sm text-ink-2">
+            Bomba işareti spike kurulan roundları gösterir. Ayrıntı için roundun üzerine gelin ya da dokunun.
+          </p>
+        </Panel>
+      )}
+
+      {match.playerStats.length > 0 && (
+        <Section title="Oyuncular">
+          <TableFrame label="Oyuncu istatistikleri">
+            <table className={t.table}>
+              <thead className={t.head}>
                 <tr>
-                  <th className="px-3 py-2">#</th>
-                  <th className="px-3 py-2">Taraf</th>
-                  <th className="px-3 py-2">Sonuç</th>
-                  <th className="px-3 py-2">Buy</th>
-                  <th className="px-3 py-2">Site</th>
-                  <th className="px-3 py-2">Plant</th>
-                  <th className="px-3 py-2">İlk kill</th>
+                  <th className={t.corner}>Oyuncu</th>
+                  <th className={t.th}>Ajan</th>
+                  <th className={t.th}>K / D / A</th>
+                  <th className={t.th}>
+                    <Term help="Average Combat Score: hasar, kill ve asistin round başına toplam puanı.">
+                      ACS
+                    </Term>
+                  </th>
+                  <th className={t.th}>
+                    <Term help="Round başına rakibe verilen ortalama hasar.">
+                      ADR
+                    </Term>
+                  </th>
+                  <th className={t.th}>
+                    <Term help="İsabetli atışların kaçı kafaya.">
+                      HS
+                    </Term>
+                  </th>
+                  <th className={t.th}>
+                    <Term help="Kill, asist, hayatta kalma ya da takastan en az birinin olduğu roundlar.">
+                      KAST
+                    </Term>
+                  </th>
+                  <th className={t.th}>
+                    <Term help="Roundun ilk kill'i ve ilk ölümü.">
+                      İlk kill / ölüm
+                    </Term>
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line">
-                {match.rounds.map((r) => (
-                  <tr key={r.number} className="bg-card">
-                    <td className="px-3 py-1.5 font-mono text-xs">{r.number}</td>
-                    <td className="px-3 py-1.5 text-xs">
-                      {r.side === "attack" ? "Saldırı" : "Savunma"}
-                    </td>
-                    <td className={`px-3 py-1.5 font-mono text-xs font-bold ${r.won ? "text-ok" : "text-accent"}`}>
-                      {r.won ? "W" : "L"}
-                    </td>
-                    <td className="px-3 py-1.5 text-xs text-muted">
-                      {r.ourBuy ? BUY_TR[r.ourBuy] : "—"}
-                    </td>
-                    <td className="px-3 py-1.5 font-mono text-xs">{r.site ?? "—"}</td>
-                    <td className="px-3 py-1.5 text-xs text-muted">
-                      {r.plantedBy === "us" ? "Biz" : r.plantedBy === "them" ? "Rakip" : "—"}
-                    </td>
-                    <td className="px-3 py-1.5 text-xs">
-                      {r.firstKillByUs === undefined ? (
-                        <span className="text-muted">—</span>
-                      ) : r.firstKillByUs ? (
-                        <span className="text-ok">
-                          Biz{r.firstKillPlayerId ? ` (${playerName(r.firstKillPlayerId)})` : ""}
-                        </span>
-                      ) : (
-                        <span className="text-accent">
-                          Rakip{r.firstDeathPlayerId ? ` (ölen: ${playerName(r.firstDeathPlayerId)})` : ""}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+              <tbody>
+                {[...match.playerStats]
+                  .sort((a, b) => (b.acs ?? 0) - (a.acs ?? 0))
+                  .map((ps) => (
+                    <tr key={ps.playerId} className={t.row}>
+                      <th scope="row" className={`${t.rowHead} font-semibold`}>
+                        {!opponent && team.players.some((p) => p.id === ps.playerId) ? (
+                          <Link href={`/players/${ps.playerId}`} className="underline-offset-4 hover:underline">
+                            {nameOf(ps.playerId)}
+                          </Link>
+                        ) : (
+                          nameOf(ps.playerId)
+                        )}
+                      </th>
+                      <td className={`${t.td} text-ink-2`}>{ps.agent ?? DASH}</td>
+                      <td className={t.td}>
+                        {ps.kills} / {ps.deaths} / {ps.assists}
+                      </td>
+                      <td className={t.td}>{num(ps.acs ?? null)}</td>
+                      <td className={t.td}>{num(ps.adr ?? null)}</td>
+                      <td className={t.td}>{points(ps.hsPct ?? null)}</td>
+                      <td className={t.td}>{points(ps.kastPct ?? null)}</td>
+                      <td className={t.td}>
+                        {ps.firstKills ?? DASH} / {ps.firstDeaths ?? DASH}
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
-          </div>
+          </TableFrame>
         </Section>
       )}
 
-      {/* Oyuncu istatistikleri */}
-      {match.playerStats.length > 0 && (
-        <Section title="Oyuncu istatistikleri">
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full min-w-[640px] text-sm">
-              <thead className="bg-surface text-left text-xs uppercase tracking-wider text-muted">
-                <tr>
-                  <th className="px-3 py-2">Oyuncu</th>
-                  <th className="px-3 py-2">Ajan</th>
-                  <th className="px-3 py-2">K/D/A</th>
-                  <th className="px-3 py-2">ACS</th>
-                  <th className="px-3 py-2">ADR</th>
-                  <th className="px-3 py-2">HS%</th>
-                  <th className="px-3 py-2">KAST</th>
-                  <th className="px-3 py-2">FK:FD</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {match.playerStats.map((ps) => (
-                  <tr key={ps.playerId} className="bg-card">
-                    <td className="px-3 py-2 font-semibold">{playerName(ps.playerId)}</td>
-                    <td className="px-3 py-2 text-xs text-muted">{ps.agent ?? "—"}</td>
-                    <td className="px-3 py-2 font-mono">
-                      {ps.kills}/{ps.deaths}/{ps.assists}
-                    </td>
-                    <td className="px-3 py-2 font-mono">{ps.acs ?? "—"}</td>
-                    <td className="px-3 py-2 font-mono">{ps.adr ?? "—"}</td>
-                    <td className="px-3 py-2 font-mono">{ps.hsPct !== undefined ? `${ps.hsPct}%` : "—"}</td>
-                    <td className="px-3 py-2 font-mono">{ps.kastPct !== undefined ? `${ps.kastPct}%` : "—"}</td>
-                    <td className="px-3 py-2 font-mono">
-                      {ps.firstKills !== undefined ? `${ps.firstKills}:${ps.firstDeaths ?? 0}` : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      {match.notes && (
+        <Section title="Maç notu">
+          <p className="max-w-[68ch] whitespace-pre-wrap">{match.notes}</p>
         </Section>
       )}
-    </div>
+
+      <Section
+        title="VOD notları"
+        description="Maçı izlerken anları etiketleyin. Bir bulgu üzerinde çalışırken aynı etiketi süzüp arka arkaya izleyin."
+      >
+        <VodPanel matchId={match.id} vodUrl={match.vodUrl} notes={match.vodNotes ?? []} />
+      </Section>
+    </>
   );
 }

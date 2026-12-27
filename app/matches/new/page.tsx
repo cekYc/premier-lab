@@ -1,50 +1,50 @@
-import Link from "next/link";
-import MatchForm from "@/components/match-form";
-import { activeTeam } from "@/lib/active-team";
-import { getTeam } from "@/lib/store";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { MatchForm } from "@/components/matches/match-form";
+import { NoTeam } from "@/components/team/no-team";
+import { PageHeader } from "@/components/ui/layout";
+import { Notice } from "@/components/ui/notice";
+import { listSeasons } from "@/lib/domain/seasons";
+import { localDay } from "@/lib/domain/time";
+import { activeTeam } from "@/lib/server/active-team";
+import { readSettings } from "@/lib/server/settings";
+import { getTeam, listMatches } from "@/lib/server/store";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Maç ekle" };
 
-export default async function NewMatchPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ team?: string }>;
-}) {
-  const { team: teamParam } = await searchParams;
-  const team = teamParam ? getTeam(teamParam) : await activeTeam();
-  const isOpponent = team?.kind === "opponent";
-
-  if (!team || (!isOpponent && team.players.length === 0)) {
-    return (
-      <div className="mx-auto mt-16 max-w-md text-center">
-        <p className="text-muted">
-          Maç girmek için önce kadro gerekli.{" "}
-          <Link href="/team" className="text-accent underline">
-            Takım sayfasından
-          </Link>{" "}
-          takımınızı ve oyuncularınızı tanımlayın.
-        </p>
-      </div>
-    );
-  }
+export default async function NewMatchPage({ searchParams }: PageProps<"/matches/new">) {
+  const { team: teamId } = await searchParams;
+  const team = typeof teamId === "string" ? getTeam(teamId) : await activeTeam();
+  if (typeof teamId === "string" && !team) notFound();
+  if (!team) return <NoTeam />;
+  const opponent = team.kind === "opponent";
+  const doneHref = opponent ? `/opponents/${team.id}` : "/matches";
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold">
-        {isOpponent ? `${team.name} için maç girişi` : "Manuel maç girişi"}
-      </h1>
-      <p className="mt-1 text-sm text-muted">
-        {isOpponent
-          ? "Scouting verisi: bu maçı RAKİBİN gözünden girin (kazanılan round = onların kazandığı). VOD veya Premier maç geçmişi yeterli."
-          : "Maç sonu ekranı + hafıza/VOD yeterli. Yalnızca bildiklerinizi doldurun — boş alanlar analizde \"veri yok\" olarak işlenir, metrikleri bozmaz."}
-      </p>
-      <div className="mt-5">
-        <MatchForm
-          players={team.players}
-          teamId={isOpponent ? team.id : undefined}
-          redirectTo={isOpponent ? `/scouting/${team.id}` : "/"}
-        />
-      </div>
-    </div>
+    <>
+      <PageHeader
+        back={{ href: doneHref, label: opponent ? team.name : "Maçlar" }}
+        title={opponent ? `${team.name} için maç ekle` : "Maç ekle"}
+        description={
+          opponent
+            ? "Bu maçı rakibin gözünden girin: kazanılan round, onların kazandığıdır."
+            : "Skor yeterli. Ayrıntı girdikçe öneriler isabet kazanır."
+        }
+      />
+      {!opponent && team.players.length === 0 && (
+        <Notice kind="info" className="mb-5">
+          Kadroda oyuncu yok. Oyuncu istatistiği girmek için önce Takım sayfasından kadroyu ekleyin.
+        </Notice>
+      )}
+      <MatchForm
+        key={team.id}
+        teamId={team.id}
+        players={team.players}
+        today={localDay(new Date().toISOString())}
+        mapPool={readSettings().mapPool}
+        seasons={listSeasons(listMatches(team.id))}
+        doneHref={doneHref}
+      />
+    </>
   );
 }

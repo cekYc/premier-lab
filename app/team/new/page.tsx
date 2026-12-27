@@ -1,22 +1,18 @@
-import Link from "next/link";
-import TeamForm from "@/components/team-form";
+import type { Metadata } from "next";
+import { TeamForm } from "@/components/team/team-form";
+import { PageHeader } from "@/components/ui/layout";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Yeni takım" };
 
 export default function NewTeamPage() {
   return (
-    <div>
-      <Link href="/team" className="text-sm text-muted hover:text-foreground">
-        ← Takım sayfasına dön
-      </Link>
-      <h1 className="mt-2 text-2xl font-bold">Yeni takım oluştur</h1>
-      <p className="mt-1 text-sm text-muted">
-        Birden fazla takım çalıştırıyorsanız (ana kadro + academy gibi) her biri kendi
-        maç geçmişi ve analiziyle ayrı tutulur. Kaydedince yeni takım aktif olur.
-      </p>
-      <div className="mt-5">
-        <TeamForm initial={null} />
-      </div>
-    </div>
+    <>
+      <PageHeader
+        back={{ href: "/", label: "Özet" }}
+        title="Yeni takım"
+        description="Her takımın maçları ve analizi ayrı tutulur. Menüden istediğiniz an geçiş yaparsınız."
+      />
+      <TeamForm team={null} />
+    </>
   );
 }

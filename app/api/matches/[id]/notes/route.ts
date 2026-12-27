@@ -1,53 +1,32 @@
-import { NextResponse } from "next/server";
-import { updateMatch } from "@/lib/store";
-import { VodNote } from "@/lib/types";
+import { HttpError, notFound, readBody, route } from "@/lib/server/http";
+import { noteInput } from "@/lib/server/input";
+import { MAX_VOD_NOTES } from "@/lib/server/schema";
+import { getMatch, newId, updateMatch } from "@/lib/server/store";
+import type { VodNote } from "@/lib/domain/types";
 
-// "mm:ss" veya "hh:mm:ss" → saniye
-function parseTime(s: unknown): number | undefined {
-  if (typeof s === "number" && Number.isFinite(s)) return Math.max(0, Math.floor(s));
-  if (typeof s !== "string" || !s.trim()) return undefined;
-  const parts = s.trim().split(":").map((p) => Number(p));
-  if (parts.some((p) => !Number.isFinite(p) || p < 0)) return undefined;
-  return parts.reduce((acc, p) => acc * 60 + p, 0);
-}
+type Params = { id: string };
 
-export async function POST(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-  const body = await req.json();
-  const note = String(body.note ?? "").trim();
-  const tag = String(body.tag ?? "diğer").trim() || "diğer";
-  if (!note)
-    return NextResponse.json({ ok: false, error: "Not metni zorunlu." }, { status: 400 });
+/** Önce zamanı bilinenler (zamana göre), sonra yalnızca round'u bilinenler. */
+const byMoment = (a: VodNote, b: VodNote) =>
+  (a.timeSec ?? Infinity) - (b.timeSec ?? Infinity) || (a.roundNo ?? 999) - (b.roundNo ?? 999) || 0;
 
-  const vn: VodNote = {
-    id: `vn-${Date.now()}`,
-    timeSec: parseTime(body.time),
-    roundNo: body.roundNo ? Number(body.roundNo) : undefined,
-    tag,
-    note,
-  };
-
-  const ok = updateMatch(id, (m) => {
-    m.vodNotes = [...(m.vodNotes ?? []), vn].sort(
-      (a, b) => (a.timeSec ?? a.roundNo ?? 0) - (b.timeSec ?? b.roundNo ?? 0)
-    );
+export const POST = route<Params>(async (req, { id }) => {
+  const { time, ...input } = await readBody(req, noteInput);
+  if ((getMatch(id)?.vodNotes?.length ?? 0) >= MAX_VOD_NOTES)
+    throw new HttpError(409, `Bir maça en fazla ${MAX_VOD_NOTES} not eklenebilir.`);
+  const note: VodNote = { id: newId("note"), timeSec: time, ...input };
+  const updated = updateMatch(id, (m) => {
+    m.vodNotes = [...(m.vodNotes ?? []), note].sort(byMoment);
   });
-  if (!ok) return NextResponse.json({ ok: false, error: "Maç bulunamadı." }, { status: 404 });
-  return NextResponse.json({ ok: true, note: vn });
-}
+  if (!updated) throw notFound("Maç");
+  return { note };
+});
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
+export const DELETE = route<Params>(async (req, { id }) => {
   const noteId = new URL(req.url).searchParams.get("noteId");
-  const ok = updateMatch(id, (m) => {
+  const updated = updateMatch(id, (m) => {
     m.vodNotes = (m.vodNotes ?? []).filter((n) => n.id !== noteId);
   });
-  if (!ok) return NextResponse.json({ ok: false, error: "Maç bulunamadı." }, { status: 404 });
-  return NextResponse.json({ ok: true });
-}
+  if (!updated) throw notFound("Maç");
+  return {};
+});

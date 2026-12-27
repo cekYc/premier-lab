@@ -1,17 +1,17 @@
-import { NextResponse } from "next/server";
-import { moveMatch } from "@/lib/store";
+import { z } from "zod";
+import { HttpError, notFound, readBody, route } from "@/lib/server/http";
+import { moveMatch } from "@/lib/server/store";
 
-// Aynı gün oynanan maçların gün içi sırasını değiştirir (liste + form eğrisi).
-export async function POST(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-  const { direction } = await req.json();
-  if (direction !== "up" && direction !== "down")
-    return NextResponse.json({ ok: false, error: "direction: up | down" }, { status: 400 });
+const body = z.object({
+  direction: z.enum(["later", "earlier"], { error: "Yön geçersiz." }),
+});
 
-  const res = moveMatch(id, direction);
-  if (!res.ok) return NextResponse.json({ ok: false, error: res.reason }, { status: 400 });
-  return NextResponse.json({ ok: true });
-}
+/** Aynı gün oynanan maçların sırasını düzeltir. */
+export const POST = route<{ id: string }>(async (req, { id }) => {
+  const { direction } = await readBody(req, body);
+  const outcome = moveMatch(id, direction);
+  if (outcome === "missing") throw notFound("Maç");
+  if (outcome === "edge")
+    throw new HttpError(409, "Bu yönde aynı güne ait başka maç yok. Gün için maçı düzenleyin.");
+  return {};
+});

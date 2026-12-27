@@ -1,0 +1,20 @@
+name: Hata bildirimi
+description: Çalışmayan ya da yanlış hesaplanan bir şey
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: Ne oldu?
+      description: Ne beklediğinizi ve ne gördüğünüzü yazın. API anahtarınızı ya da oyuncu bilgilerini paylaşmayın.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Nasıl tekrarlanır?
+      placeholder: Hangi sayfa, hangi düğme, hangi sırayla
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Node.js ve işletim sistemi
+      placeholder: "node -v çıktısı, Windows 11"

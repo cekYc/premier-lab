@@ -1,203 +1,247 @@
-// ─── Rakip scouting motoru ─────────────────────────────────────────────────
-// Aynı metrik motorunu rakip verisine çalıştırır ama çıktıyı tersinden yazar:
-// rakibin zayıflığı = sizin oyun planınız. Ayrıca iki takımın harita
-// metriklerini karşılaştırıp veto (pick/ban) önerisi üretir.
-// Teşhis motoruyla aynı ilke: örneklem yoksa konuşma.
+// Rakip analizi: onların zayıflığı sizin planınız, iki takımın haritaları da
+// yasaklama sırası olur.
+import { SIDE_LABEL } from "../domain/labels";
+import { TEAM_BENCHMARKS } from "./benchmarks";
+import { mapLoss, predictability, sideGap, type Finding } from "./findings";
+import { pct } from "./format";
+import { confirmed, type Certainty, type Check } from "./certainty";
+import { strongSignals, weakChecks, type DiagnosedKey, type Signal } from "./signals";
+import { normalCdf } from "./stats";
+import type { MapMetrics, TeamMetrics } from "./team-metrics";
 
-import { num, pct, Stat, TeamMetrics } from "./metrics";
-import { BENCHMARKS, Confidence, Finding } from "./weaknesses";
+type PlanAdvice = Pick<Finding, "title" | "why" | "steps">;
 
-const confidenceOf = (den: number): Confidence =>
-  den >= 30 ? "yüksek" : den >= 12 ? "orta" : "düşük";
+const PLAN: Record<DiagnosedKey, PlanAdvice> = {
+  attack: {
+    title: "Saldırıda zorlanıyorlar",
+    why: "Savunma yarınız round biriktirmek için en iyi fırsat.",
+    steps: ["Savunmada bilgi yeteneklerini erken kullanıp hücumu yavaşlatın.", "Süre daraldıkça hata yapmalarını bekleyin, öne çıkmayın."],
+  },
+  defense: {
+    title: "Savunmaları açık veriyor",
+    why: "Saldırı yarınızda fark açabilirsiniz.",
+    steps: ["Taraf seçimi sizdeyse saldırıyla başlamayı düşünün.", "Bildiğiniz hücumları oynayın; yeni şey denemeye gerek yok."],
+  },
+  pistol: {
+    title: "Pistolleri zayıf",
+    why: "Yarıya önde ve ekonomik üstünlükle başlama şansı.",
+    steps: ["En güvendiğiniz pistol planını oynayın.", "Kazanırsanız sonraki roundda uzak mesafeden, ikişerli oynayın."],
+  },
+  afterPistol: {
+    title: "Pistolü kazansalar da sonrasını veriyorlar",
+    why: "Kaybedilen pistolün ardından gelen round tamamen kaybedilmiş sayılmaz.",
+    steps: ["Pistol kaybında toplu bir force düşünün.", "Yakın mesafe silahlarıyla dar noktalarda bekleyin."],
+  },
+  evenBuy: {
+    title: "Eşit ekonomide geride kalıyorlar",
+    why: "Tam silahlı roundlarda üstünlük sizde olmalı.",
+    steps: ["Ekonominizi koruyun; riskli force yapmayın.", "Oyunu standart hücum ve yerleşimlerle uzatın."],
+  },
+  full: {
+    title: "Full buy roundlarında geride kalıyorlar",
+    why: "Tam silahlı roundlarda üstünlük sizde olmalı.",
+    steps: ["Ekonominizi koruyun; riskli force yapmayın.", "Bildiğiniz hücum ve yerleşimlerle oynayın."],
+  },
+  force: {
+    title: "Force roundlarını kazanamıyorlar",
+    why: "Yarım ekonomiyle zorladıklarında size hem round hem ekonomi üstünlüğü verirler.",
+    steps: ["Force beklediğiniz roundda uzak mesafeden oynayın.", "Silah kaybetmemeye bakın; round zaten sizden yana."],
+  },
+  antiEco: {
+    title: "Eco'ya round kaptırıyorlar",
+    why: "Silahsız roundlarınız bile kazanılabilir.",
+    steps: ["Eco'da dağılmayın; tek noktaya birlikte yığılın.", "Düşen silahları hedefleyin."],
+  },
+  postPlant: {
+    title: "Spike'ı kurduktan sonra dağılıyorlar",
+    why: "Site düştüğünde round bitmiş değil.",
+    steps: ["Retake için bir smoke ve bir flash saklayın.", "Toplanıp iki yönden aynı anda girin."],
+  },
+  retake: {
+    title: "Retake'leri zayıf",
+    why: "Spike'ı kurmanız çoğu zaman yeterli olacak.",
+    steps: ["Kill aramak yerine siteyi hızlı alıp spike'ı kurun.", "Yetenekleri plant sonrasına saklayın."],
+  },
+  openingRate: {
+    title: "İlk teması kaybediyorlar",
+    why: "Erken baskı sizi 5v4'e taşıyabilir.",
+    steps: ["Desteği hazır bir erken düello planlayın.", "İlk kill gelirse hemen toplanın, avantajı riske atmayın."],
+  },
+  openingWon: {
+    title: "5v4'ü kapatamıyorlar",
+    why: "İlk ölümü verseniz de round sürüyor.",
+    steps: ["Eksik kaldığınızda sakinleşin ve yeniden toplanın.", "Tek tek üstünüze gelmelerini bekleyip takas alın."],
+  },
+  openingLost: {
+    title: "Geriye düşünce toparlanamıyorlar",
+    why: "İlk kill bu rakibe karşı normalden daha değerli.",
+    steps: ["En iyi giriş oyuncunuza ilk temasta destek verin.", "İlk kill'den sonra oyunu yavaşlatın; hatayı onlar yapsın."],
+  },
+  trade: {
+    title: "Birbirlerinden kopuk oynuyorlar",
+    why: "Yalnız kalan oyuncularını karşılıksız düşürebilirsiniz.",
+    steps: ["İki noktadan aynı anda baskı kurup oyuncuları ayırın.", "Kill aldıktan sonra geri çekilin; takasa izin vermeyin."],
+  },
+};
 
-const confW: Record<Confidence, number> = { yüksek: 1, orta: 0.75, düşük: 0.45 };
-
-function tip(
-  arr: Finding[],
-  f: Omit<Finding, "score" | "confidence" | "scope"> & { den: number; gap: number }
-) {
-  if (f.den < 6) return;
-  const confidence = confidenceOf(f.den);
-  arr.push({
-    ...f,
-    scope: "team",
-    confidence,
-    score: (f.severity + Math.min(f.gap * 4, 2)) * confW[confidence],
+/** Rakibin istatistikçe belirgin zayıflıklarından oyun planı. */
+export function gamePlan(them: TeamMetrics): Finding[] {
+  const rates = weakChecks(them).map((check): Check<Finding> | null => {
+    if (!check?.build) return check && { ...check, build: null };
+    const { build } = check;
+    return { ...check, build: (certainty) => ratePlan(build(certainty)) };
   });
+  const maps = them.maps.flatMap((m) => [weakSidePlan(m), sitePlan(m)]);
+  return confirmed([...rates, ...maps]).sort((a, b) => b.score - a.score);
 }
 
-const sevByGap = (gap: number): 1 | 2 | 3 => (gap >= 0.15 ? 3 : gap >= 0.07 ? 2 : 1);
-
-// Rakip metriklerinden sömürü planı: severity burada "fırsatın büyüklüğü".
-export function exploitTips(them: TeamMetrics): Finding[] {
-  const out: Finding[] = [];
-  const below = (s: Stat, bench: number) =>
-    s.value !== null && s.den >= 6 && s.value < bench;
-
-  if (below(them.pistolWR, BENCHMARKS.pistolWR)) {
-    const gap = BENCHMARKS.pistolWR - them.pistolWR.value!;
-    tip(out, {
-      id: "ex-pistol", category: "Pistol", severity: sevByGap(gap),
-      den: them.pistolWR.den, gap,
-      title: "Pistol roundları zayıf — yarıya önde başlayın",
-      evidence: `Pistol WR'ları ${pct(them.pistolWR.value)} (${them.pistolWR.num}/${them.pistolWR.den}). Pistol kaybeden taraf çoğu zaman ilk 3 roundu verir.`,
-      action: "En güvendiğiniz pistol setinizi oynayın, riskli deneme yapmayın — standart yeterli. Pistol sonrası bonus roundda disiplinli anti-eco: mesafe + birlikte tutuş, agresyon şart değil.",
-    });
-  }
-
-  if (below(them.retakeWR, BENCHMARKS.retakeWR + 0.08)) {
-    const gap = BENCHMARKS.retakeWR + 0.08 - them.retakeWR.value!;
-    tip(out, {
-      id: "ex-retake", category: "Site alma", severity: sevByGap(gap),
-      den: them.retakeWR.den, gap,
-      title: "Retake'leri kötü — site aldınız mı round sizin",
-      evidence: `Retake WR'ları ${pct(them.retakeWR.value)} (${them.retakeWR.num}/${them.retakeWR.den}). Plant sonrası roundu geri alamıyorlar.`,
-      action: "Attack'ta hedef net: hızlı ve temiz site alıp plant atın, kill peşinde koşmayın. Plant sonrası standart crossfire kurulumu yeterli — onlar retake'e girdikçe round kazanırsınız. Utility'yi execute'a değil post-plant'e saklamak bile mantıklı.",
-    });
-  }
-
-  if (below(them.postPlantWR, BENCHMARKS.postPlantWR)) {
-    const gap = BENCHMARKS.postPlantWR - them.postPlantWR.value!;
-    tip(out, {
-      id: "ex-postplant", category: "Retake fırsatı", severity: sevByGap(gap),
-      den: them.postPlantWR.den, gap,
-      title: "Post-plant'leri gevşek — retake'ten korkmayın",
-      evidence: `Plant attıkları roundların yalnızca ${pct(them.postPlantWR.value)}'ini kazanıyorlar (${them.postPlantWR.num}/${them.postPlantWR.den}); beklenti ≥${pct(BENCHMARKS.postPlantWR)}.`,
-      action: "Savunmada site düştüğünde panik satış yapmayın — toplanıp utility ile retake girin, istatistik sizden yana. Post-plant pozisyonları büyük ihtimalle standart; VOD'dan 1-2 tekrarlayan pozisyon çıkarıp pre-aim çalışın.",
-    });
-  }
-
-  if (below(them.tradeEfficiency, BENCHMARKS.tradeEfficiency)) {
-    const gap = BENCHMARKS.tradeEfficiency - them.tradeEfficiency.value!;
-    tip(out, {
-      id: "ex-trade", category: "Duello düzeni", severity: sevByGap(gap),
-      den: them.tradeEfficiency.den, gap,
-      title: "Takas düzenleri yok — izole duellolar açın",
-      evidence: `Ölümlerinin yalnızca ${pct(them.tradeEfficiency.value)}'i takas ediliyor (${them.tradeEfficiency.num}/${them.tradeEfficiency.den}). Tek tek ölüyorlar.`,
-      action: "Aynı anda iki noktadan baskı kurun (split): kopuk oynayan oyuncuları izole edip bedava kill alın. İlk kill'i aldıktan sonra geri çekilin — takas gelmiyorsa sayı avantajını riske atmanın gereği yok.",
-    });
-  }
-
-  if (below(them.fkRoundWR, BENCHMARKS.fkRoundConv)) {
-    const gap = BENCHMARKS.fkRoundConv - them.fkRoundWR.value!;
-    tip(out, {
-      id: "ex-fkconv", category: "Soğukkanlılık", severity: sevByGap(gap),
-      den: them.fkRoundWR.den, gap,
-      title: "İlk kill'i alsalar da roundu kapatamıyorlar",
-      evidence: `FK aldıkları roundların yalnızca ${pct(them.fkRoundWR.value)}'ini kazanıyorlar (${them.fkRoundWR.num}/${them.fkRoundWR.den}). Avantajı yönetemiyorlar.`,
-      action: "İlk ölümde round'dan çıkmayın — 4v5'i sakin oynayın, geri toparlıyorlar sanmayın çünkü toparlayamıyorlar. Adam eksik roundlarda pasif tempo + geç execute deneyin.",
-    });
-  }
-
-  // Harita bazlı: zayıf taraf, kayıp haritalar ve okunabilirlik
-  for (const m of them.maps) {
-    if (
-      m.attackWR.value !== null && m.defenseWR.value !== null &&
-      m.attackWR.den >= 12 && m.defenseWR.den >= 12
-    ) {
-      const gap = Math.abs(m.attackWR.value - m.defenseWR.value);
-      if (gap >= BENCHMARKS.sideGap) {
-        const weak = m.attackWR.value < m.defenseWR.value ? "attack" : "defense";
-        const weakStat = weak === "attack" ? m.attackWR : m.defenseWR;
-        tip(out, {
-          id: `ex-side-${m.map}`, category: "Harita/Taraf", severity: sevByGap(gap - 0.05),
-          den: weakStat.den, gap,
-          title: `${m.map}: ${weak === "attack" ? "saldırıları" : "savunmaları"} çöküyor`,
-          evidence: `${m.map} ${weak} WR'ları ${pct(weakStat.value)} (${weakStat.num}/${weakStat.den}); diğer taraf ${pct(weak === "attack" ? m.defenseWR.value : m.attackWR.value)}.`,
-          action: weak === "defense"
-            ? `${m.map}'te kendi attack yarınızı maksimize edin: ilk yarıyı attack başlarsanız erken fark açın; savunmalarını erken map kontrolüyle ezin. Uzarsa OT'de attack tercih edin.`
-            : `${m.map}'te savunmanız rahat olacak: agresif info utility ile saldırılarını daha da yavaşlatın, geri çekilmeyin. Kendi attack roundlarınızda normal oyununuz yeterli.`,
-        });
-      }
-    }
-    if (
-      m.topSiteShare !== null && m.topSite !== null &&
-      m.topSiteShare >= BENCHMARKS.predictability - 0.04 &&
-      Object.values(m.siteHits).reduce((a, b) => a + b, 0) >= 8
-    ) {
-      const gap = m.topSiteShare - (BENCHMARKS.predictability - 0.04);
-      tip(out, {
-        id: `ex-pred-${m.map}`, category: "Okunabilirlik", severity: sevByGap(gap + 0.05),
-        den: Object.values(m.siteHits).reduce((a, b) => a + b, 0), gap,
-        title: `${m.map}'te saldırıları okunuyor: ${m.topSite} site`,
-        evidence: `Saldırılarının ${pct(m.topSiteShare)}'i ${m.topSite} site'a (dağılım: ${Object.entries(m.siteHits).map(([s, n]) => `${s}:${n}`).join(", ")}).`,
-        action: `${m.map} savunmasında ${m.topSite} ağırlıklı setup kurun: fazladan bir oyuncu + utility ${m.topSite}'a. Rotasyonu geç yapın — fake ihtimalleri düşük, istatistik ${m.topSite} diyor. Retake utility'sini de ${m.topSite} için planlayın.`,
-      });
-    }
-  }
-
-  return out.sort((a, b) => b.score - a.score);
+function ratePlan(s: Signal): Finding {
+  const bench = TEAM_BENCHMARKS[s.key];
+  return {
+    ...PLAN[s.key],
+    id: `plan-${s.key}`,
+    topic: bench.label,
+    value: pct(s.rate.value),
+    target: `beklenen ${pct(bench.typical)}`,
+    sample: `${s.rate.num}/${s.rate.den}`,
+    certainty: s.certainty,
+    roundsPerMatch: s.roundsPerMatch,
+    score: s.probability * s.roundsPerMatch,
+  };
 }
 
-// ─── Veto önerisi ──────────────────────────────────────────────────────────
+function weakSidePlan(m: MapMetrics): Check<Finding> | null {
+  const gap = sideGap(m);
+  if (!gap) return null;
+  const { probability } = gap;
+  const { matches } = gap.weak;
+  if (!gap.low) return { probability, matches, build: null };
+  const attack = gap.side === "attack";
+  const perMatch = mapLoss(gap.weak);
+  return {
+    probability,
+    matches,
+    build: (certainty) => ({
+      id: `plan-side-${m.map}`,
+      topic: m.map,
+      title: `${m.map}: ${attack ? "saldırıları" : "savunmaları"} zayıf`,
+      value: pct(gap.weak.value),
+      target: `${SIDE_LABEL[attack ? "defense" : "attack"].toLocaleLowerCase("tr")} ${pct(gap.strong.value)}`,
+      sample: `${gap.weak.num}/${gap.weak.den} round`,
+      why: attack ? "Savunma yarınızda round biriktirin." : "Saldırı yarınızda fark açın.",
+      steps: attack
+        ? ["Bilgi yeteneklerini erken kullanın.", "Hücumlarını yavaşlatın, süreyle oynatın."]
+        : ["Taraf seçimi sizdeyse saldırıyla başlayın.", "Hazır hücumlarınızı erken gösterin."],
+      certainty,
+      roundsPerMatch: perMatch,
+      score: probability * perMatch * 0.5,
+    }),
+  };
+}
 
-export interface VetoAdvice {
+function sitePlan(m: MapMetrics): Check<Finding> | null {
+  const probability = predictability(m);
+  if (!m.sites || probability === null) return null;
+  const { top, topShare, counts, total } = m.sites;
+  return {
+    probability,
+    matches: m.matches,
+    build: (certainty) => ({
+      id: `plan-sites-${m.map}`,
+      topic: m.map,
+      title: `${m.map}: spike'ı çoğunlukla ${top} bölgesine kuruyorlar`,
+      value: pct(topShare),
+      target: `${top} bölgesi`,
+      sample: `${counts.map((c) => `${c.site}: ${c.count}`).join(", ")}, toplam ${total}`,
+      why: "Savunma yerleşiminizi bu eğilime göre ağırlıklandırabilirsiniz.",
+      steps: [
+        `${top} tarafına fazladan bir oyuncu ya da yetenek koyun.`,
+        "Diğer bölgeden gelen ilk seste hemen dönmeyin; önce spike'ı görün.",
+      ],
+      certainty,
+      roundsPerMatch: null,
+      score: probability * 0.02,
+    }),
+  };
+}
+
+/** Rakibin iyi yaptıkları: planı bunlara karşı kurun. */
+export const threats = (them: TeamMetrics): Signal[] =>
+  strongSignals(them)
+    .filter((s) => s.certainty !== "düşük")
+    .slice(0, 4);
+
+// ─── Harita yasaklama ──────────────────────────────────────────────────────
+
+export type Verdict = "ban" | "keep" | "neutral";
+
+export interface MapAdvice {
   map: string;
-  verdict: "PICK" | "BAN" | "NÖTR";
-  ourWR: number | null;   // maç bazlı
-  ourMatches: number;
-  theirWR: number | null;
-  theirMatches: number;
-  edge: number | null;    // ourWR - theirWR
+  verdict: Verdict;
+  /** Bizim lehimize tahmini round kazanma farkı (−1…1). */
+  edge: number;
+  /** Kararın kesinliği; belirsizde null. */
+  certainty: Certainty | null;
+  ours: MapMetrics | null;
+  theirs: MapMetrics | null;
   reason: string;
-  confidence: Confidence;
 }
 
-export function buildVeto(us: TeamMetrics, them: TeamMetrics): VetoAdvice[] {
-  const maps = new Set<string>([
-    ...us.maps.map((m) => m.map),
-    ...them.maps.map((m) => m.map),
-  ]);
+// Tek maç bir haritayı "iyi" yapmaz: her takım %50'ye, yaklaşık iki maçlık
+// (40 round) ağırlıkla çekilir.
+const PRIOR_ROUNDS = 40;
+const MIN_EDGE = 0.03;
+const MIN_PROBABILITY = 0.85;
+/** Karar için takımlardan en az biri haritayı bu kadar oynamış olmalı. */
+const MIN_MAP_MATCHES = 2;
 
-  const rows: VetoAdvice[] = [...maps].map((map) => {
-    const o = us.maps.find((m) => m.map === map);
-    const t = them.maps.find((m) => m.map === map);
-    const ourWR = o ? o.winRate : null;
-    const theirWR = t ? t.winRate : null;
-    const ourMatches = o?.matches ?? 0;
-    const theirMatches = t?.matches ?? 0;
-    const edge = ourWR !== null && theirWR !== null ? ourWR - theirWR : null;
-    // güven: iki tarafın round örneklemine bakar (maç*24 kabaca)
-    const sample = Math.min(ourMatches, theirMatches) * 12;
-    const confidence = confidenceOf(sample);
-
-    let verdict: VetoAdvice["verdict"] = "NÖTR";
-    let reason: string;
-
-    if (edge === null) {
-      if (theirWR !== null && theirWR >= 0.6 && theirMatches >= 2) {
-        verdict = "BAN";
-        reason = `Sizde veri yok; onlarda WR ${pct(theirWR)} (${theirMatches} maç) — bilinmeyene karşı güçlü haritaya girmeyin.`;
-      } else if (ourWR !== null && ourWR >= 0.6 && ourMatches >= 2) {
-        verdict = "PICK";
-        reason = `Onlarda veri yok; sizde WR ${pct(ourWR)} (${ourMatches} maç) — konfor haritanız.`;
-      } else {
-        reason = "İki taraf için de yeterli veri yok.";
-      }
-    } else if (edge >= 0.15 && ourMatches >= 2) {
-      verdict = "PICK";
-      reason = `Sizde ${pct(ourWR)} (${ourMatches} maç), onlarda ${pct(theirWR)} (${theirMatches} maç) → ${num(edge * 100, 0)} puan avantaj.`;
-    } else if (edge <= -0.15 && theirMatches >= 2) {
-      verdict = "BAN";
-      reason = `Onlarda ${pct(theirWR)} (${theirMatches} maç), sizde ${pct(ourWR)} (${ourMatches} maç) → burada oynamayın.`;
-    } else {
-      reason = `Denk: siz ${pct(ourWR)}, onlar ${pct(theirWR)}. Taraf seçimi ve günlük forma göre karar verin.`;
-    }
-
-    // Taraf notu: rakibin çöken tarafı pick gerekçesini güçlendirir
-    if (t && t.attackWR.value !== null && t.defenseWR.value !== null) {
-      const sideGap = Math.abs(t.attackWR.value - t.defenseWR.value);
-      if (sideGap >= BENCHMARKS.sideGap) {
-        const weak = t.attackWR.value < t.defenseWR.value ? "attack" : "defense";
-        reason += ` Ek: bu haritada ${weak === "attack" ? "saldırıları" : "savunmaları"} zayıf (${pct(weak === "attack" ? t.attackWR.value : t.defenseWR.value)}).`;
-      }
-    }
-
-    return { map, verdict, ourWR, ourMatches, theirWR, theirMatches, edge, reason, confidence };
+/**
+ * Havuzdaki haritaları round kazanma oranlarına göre karşılaştırır. Maç galibiyeti
+ * değil round kullanılır: 3 maçta 3 sonuç vardır ama 60'tan fazla round.
+ */
+export function mapAdvice(us: TeamMetrics, them: TeamMetrics, pool: readonly string[]): MapAdvice[] {
+  const find = (t: TeamMetrics, map: string) => t.maps.find((m) => m.map === map) ?? null;
+  const rows = pool.map((map): MapAdvice => {
+    const ours = find(us, map);
+    const theirs = find(them, map);
+    const a = posterior(ours);
+    const b = posterior(theirs);
+    const edge = a.mean - b.mean;
+    const probability = normalCdf(Math.abs(edge) / Math.sqrt(a.variance + b.variance));
+    const played = Math.max(ours?.matches ?? 0, theirs?.matches ?? 0);
+    const clear =
+      played >= MIN_MAP_MATCHES && Math.abs(edge) >= MIN_EDGE && probability >= MIN_PROBABILITY;
+    return {
+      map,
+      verdict: !clear ? "neutral" : edge > 0 ? "keep" : "ban",
+      edge,
+      certainty: !clear ? null : probability >= 0.95 ? "orta" : "düşük",
+      ours,
+      theirs,
+      reason: reasonFor(ours, theirs),
+    };
   });
-
-  const order = { PICK: 0, NÖTR: 1, BAN: 2 } as const;
+  const order: Record<Verdict, number> = { ban: 0, keep: 1, neutral: 2 };
+  // Her grupta en net karar en üstte: ilk yasaklanacak harita ilk sırada
   return rows.sort(
-    (a, b) => order[a.verdict] - order[b.verdict] || (b.edge ?? 0) - (a.edge ?? 0)
+    (x, y) => order[x.verdict] - order[y.verdict] || Math.abs(y.edge) - Math.abs(x.edge)
   );
+}
+
+function posterior(m: MapMetrics | null): { mean: number; variance: number } {
+  const won = (m?.round.num ?? 0) + PRIOR_ROUNDS / 2;
+  const played = (m?.round.den ?? 0) + PRIOR_ROUNDS;
+  const mean = won / played;
+  return { mean, variance: (mean * (1 - mean)) / (played + 1) };
+}
+
+function reasonFor(ours: MapMetrics | null, theirs: MapMetrics | null): string {
+  const side = (label: string, m: MapMetrics | null) =>
+    m
+      ? `${label} ${m.matches} maçta roundların ${pct(m.round.value)} kadarını aldı`
+      : `${label} bu haritada kayıtlı maçı yok`;
+  if (!ours && !theirs) return "İki takımın da bu haritada kayıtlı maçı yok.";
+  return `${side("Takımınız", ours)}; ${side("rakip", theirs)}.`
+    .replace("Takımınız bu haritada", "Takımınızın bu haritada")
+    .replace("rakip bu haritada", "rakibin bu haritada");
 }

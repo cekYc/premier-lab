@@ -1,126 +1,118 @@
+import { MessageSquareText, Plus } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
-import DeleteMatchButton from "@/components/delete-match-button";
-import ReorderButtons from "@/components/reorder-buttons";
-import SyncButton from "@/components/sync-button";
-import { activeTeam } from "@/lib/active-team";
-import { listMatches } from "@/lib/store";
+import { SeasonFilter } from "@/components/analysis/season-filter";
+import { DeleteMatchButton, ReorderButtons } from "@/components/matches/match-actions";
+import { Result } from "@/components/matches/result";
+import { SyncButton } from "@/components/matches/sync-button";
+import { NoTeam } from "@/components/team/no-team";
+import { ButtonLink } from "@/components/ui/button";
+import { EmptyState, PageHeader } from "@/components/ui/layout";
+import { isDemoTeam } from "@/lib/demo/demo";
+import { MATCH_TYPE_LABEL } from "@/lib/domain/labels";
+import { filterBySeason, listSeasons } from "@/lib/domain/seasons";
+import { formatDate, localDay } from "@/lib/domain/time";
+import { hasRounds, type Match } from "@/lib/domain/types";
+import { activeTeam } from "@/lib/server/active-team";
+import { readSettings } from "@/lib/server/settings";
+import { listMatches } from "@/lib/server/store";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Maçlar" };
 
-const SOURCE_TR: Record<string, string> = {
-  manual: "manuel",
-  henrikdev: "henrikdev",
-  riot: "riot",
-  other: "diğer",
-};
+function groupByDay(matches: readonly Match[]): { day: string; matches: Match[] }[] {
+  const groups: { day: string; matches: Match[] }[] = [];
+  for (const m of matches) {
+    const day = localDay(m.date);
+    const last = groups.at(-1);
+    if (last?.day === day) last.matches.push(m);
+    else groups.push({ day, matches: [m] });
+  }
+  return groups;
+}
 
-export default async function MatchesPage() {
+export default async function MatchesPage({ searchParams }: PageProps<"/matches">) {
   const team = await activeTeam();
-  const matches = team ? listMatches(team.id) : [];
+  if (!team) return <NoTeam />;
+  const { season } = await searchParams;
+  const selected = typeof season === "string" ? season : undefined;
+  const all = listMatches(team.id);
+  const matches = filterBySeason(all, selected);
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Maçlar</h1>
-        <div className="flex items-start gap-2">
-          <SyncButton />
-          <Link
-            href="/matches/new"
-            className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
-          >
-            Maç ekle
-          </Link>
-        </div>
-      </div>
+    <>
+      <PageHeader
+        title="Maçlar"
+        description={all.length > 0 ? `${team.name}, ${matches.length} maç` : undefined}
+        actions={
+          <>
+            {!isDemoTeam(team.id) && <SyncButton teamId={team.id} ready={Boolean(readSettings().apiKey)} />}
+            <ButtonLink href="/matches/new" variant="primary">
+              <Plus aria-hidden className="size-4" />
+              Maç ekle
+            </ButtonLink>
+          </>
+        }
+      >
+        <SeasonFilter seasons={listSeasons(all)} current={selected} path="/matches" />
+      </PageHeader>
 
-      {!team ? (
-        <p className="mt-8 text-muted">
-          Önce <Link href="/team" className="text-accent underline">takım oluşturun</Link>.
-        </p>
-      ) : matches.length === 0 ? (
-        <p className="mt-8 text-muted">Henüz maç yok.</p>
+      {matches.length === 0 ? (
+        all.length > 0 ? (
+          <EmptyState title="Bu sezonda maç yok" actions={<ButtonLink href="/matches">Tüm sezonlar</ButtonLink>}>
+            <p>Kayıtlı maçlarınız başka sezonlarda.</p>
+          </EmptyState>
+        ) : (
+          <EmptyState title="Henüz maç yok">
+            <p>Otomatik güncelleyin ya da maç sonu ekranından elle ekleyin.</p>
+          </EmptyState>
+        )
       ) : (
-        <div className="mt-5 overflow-x-auto rounded-lg border border-line">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead className="bg-surface text-left text-xs uppercase tracking-wider text-muted">
-              <tr>
-                <th className="px-3 py-2">Tarih</th>
-                <th className="px-3 py-2">Harita</th>
-                <th className="px-3 py-2">Rakip</th>
-                <th className="px-3 py-2">Skor</th>
-                <th className="px-3 py-2">Tür</th>
-                <th className="px-3 py-2">Kaynak</th>
-                <th className="px-3 py-2">Detay</th>
-                <th className="px-3 py-2"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {matches.map((m, i) => {
-                const day = m.date.slice(0, 10);
-                const canUp = i > 0 && matches[i - 1].date.slice(0, 10) === day;
-                const canDown =
-                  i < matches.length - 1 && matches[i + 1].date.slice(0, 10) === day;
-                return (
-                <tr key={m.id} className="bg-card">
-                  <td className="px-3 py-2 text-xs text-muted">
-                    {(canUp || canDown) && (
-                      <ReorderButtons matchId={m.id} canUp={canUp} canDown={canDown} />
-                    )}
-                    <span className={canUp || canDown ? "ml-1.5" : ""}>
-                      {new Date(m.date).toLocaleDateString("tr-TR")}
+        <div className="space-y-7">
+          {groupByDay(matches).map((g) => (
+            <section key={g.day} aria-label={formatDate(g.matches[0].date)}>
+              <h2 className="mb-2 text-[0.9375rem] font-semibold text-ink-2">{formatDate(g.matches[0].date)}</h2>
+              <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+                {g.matches.map((m, i) => (
+                  <li key={m.id} className="relative flex items-center gap-3 px-4 py-3 hover:bg-sunken sm:gap-5 sm:px-5">
+                    <span className="w-20 shrink-0 sm:w-24">
+                      <Result match={m} />
                     </span>
-                  </td>
-                  <td className="px-3 py-2">
-                    <Link
-                      href={`/matches/${m.id}`}
-                      className="font-semibold underline-offset-2 hover:text-accent hover:underline"
-                    >
-                      {m.map}
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2 text-muted">{m.opponent}</td>
-                  <td className="px-3 py-2">
-                    <span className={`font-mono font-bold ${m.result === "win" ? "text-ok" : m.result === "loss" ? "text-accent" : "text-warn"}`}>
-                      {m.roundsWon}-{m.roundsLost}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 text-xs text-muted">
-                    {m.matchType}
-                    {m.season && (
-                      <span className="ml-1.5 rounded bg-surface px-1 py-0.5 font-mono text-[10px]">
-                        {m.season}
+                    <span className="min-w-0 flex-1">
+                      {/* Bağlantı bütün satırı kaplar; düğmeler üstünde kalır */}
+                      <Link href={`/matches/${encodeURIComponent(m.id)}`} className="font-semibold after:absolute after:inset-0">
+                        {m.map}
+                      </Link>
+                      <span className="block truncate text-sm text-ink-2">
+                        {m.opponent}
+                        {m.matchType !== "premier" && ` · ${MATCH_TYPE_LABEL[m.matchType]}`}
+                        {!hasRounds(m) &&
+                          (m.roundSummary || m.playerStats.length > 0 ? " · elle girildi" : " · yalnızca skor")}
                       </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-xs text-muted">{SOURCE_TR[m.source] ?? m.source}</td>
-                  <td className="px-3 py-2 text-xs text-muted">
-                    {m.rounds ? `${m.rounds.length} round detaylı` : "özet"}
+                    </span>
                     {(m.vodNotes?.length ?? 0) > 0 && (
-                      <span className="ml-1 text-warn" title={`${m.vodNotes!.length} VOD notu`}>
-                        · {m.vodNotes!.length} not
+                      <span className="inline-flex items-center gap-1.5 text-sm text-ink-2 max-sm:hidden">
+                        <MessageSquareText aria-hidden className="size-4" />
+                        {m.vodNotes!.length} not
                       </span>
                     )}
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <span className="inline-flex items-center gap-3">
-                      {(!m.rounds || m.rounds.length === 0) && (
-                        <Link
-                          href={`/matches/${m.id}/edit`}
-                          className="text-xs text-muted hover:text-foreground"
-                        >
-                          Düzenle
-                        </Link>
+                    <span className="relative z-10 flex items-center">
+                      {g.matches.length > 1 && (
+                        <ReorderButtons id={m.id} name={`${m.map}, ${m.opponent}`} canMoveLater={i > 0} canMoveEarlier={i < g.matches.length - 1} />
                       )}
-                      <DeleteMatchButton id={m.id} />
+                      <DeleteMatchButton
+                        id={m.id}
+                        name={`${m.map}, ${m.opponent}`}
+                        downloaded={m.source === "henrikdev"}
+                        iconOnly
+                      />
                     </span>
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       )}
-    </div>
+    </>
   );
 }
