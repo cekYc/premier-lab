@@ -28,8 +28,8 @@ Premier takımınızın maçlarını inceler ve **bu hafta ne çalışmanız ger
 **Diğer sistemler:**
 
 ```bash
-git clone https://github.com/cekYc/valorant-premier.git
-cd valorant-premier
+git clone https://github.com/cekYc/premier-lab.git
+cd premier-lab
 npm install
 npm run build
 npm start
